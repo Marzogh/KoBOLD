@@ -95,14 +95,20 @@ if (
 )
   throw Error('Collector binding failed');
 const previewArg = process.argv.indexOf('--update-preview');
-if (previewArg !== -1) {
-  const tag = process.argv[previewArg + 1];
+const stableUpdateArg = process.argv.indexOf('--update-release');
+if (previewArg !== -1 || stableUpdateArg !== -1) {
+  const stable = stableUpdateArg !== -1;
+  const tag = process.argv[(stable ? stableUpdateArg : previewArg) + 1];
+  const stableVersion = /^v[0-9]+[.][0-9]+[.][0-9]+$/;
+  const previewVersion = /^v[0-9]+[.][0-9]+[.][0-9]+-rc[.][1-9][0-9]*$/;
   const c = release.continuation;
   const folder = 'releases/0.1.0';
   if (
     production ||
-    !/^v[0-9]+[.][0-9]+[.][0-9]+-rc[.][1-9][0-9]*$/.test(tag ?? '') ||
-    release.previewVersion !== tag ||
+    (stable && previewArg !== -1) ||
+    !(stable ? stableVersion : previewVersion).test(tag ?? '') ||
+    (stable ? release.distributionVersion : release.previewVersion) !== tag ||
+    (stable ? 'previewVersion' in release : 'distributionVersion' in release) ||
     release.channel !== 'connection-trial' ||
     release.namespace !== 'kobold' ||
     c?.purpose !== 'upgrade-managed-install' ||
@@ -111,9 +117,10 @@ if (previewArg !== -1) {
     c.previous.continuation ||
     c.ownerRecovery ||
     c.retry ||
-    names.has(folder + '/acceptance.json')
+    names.has(folder + '/acceptance.json') ||
+    names.has(folder + '/update-acceptance.json') !== stable
   )
-    throw Error('Invalid public USB update preview');
+    throw Error('Invalid public USB update distribution');
   checked(folder, c.archive);
   const authPath = folder + '/connection-authorization.json';
   const envelope = json(authPath);
@@ -138,6 +145,28 @@ if (previewArg !== -1) {
     a.nextDescriptor !== release.installationDescriptorSha256
   )
     throw Error('Public USB update authorization does not match');
+  if (stable) {
+    const evidencePath = folder + '/update-acceptance.json';
+    const evidence = json(evidencePath);
+    if (
+      release.updateAcceptanceSha256 !== hash(bytes(evidencePath)) ||
+      evidence.schema !== 1 ||
+      evidence.releaseTag !== tag ||
+      !previewVersion.test(evidence.testedTag ?? '') ||
+      !evidence.testedTag.startsWith(tag + '-rc.') ||
+      evidence.exactArtifactHardwareTested !== true ||
+      evidence.signingKeyId !== releaseKey ||
+      evidence.archiveSha256 !== c.archive.sha256 ||
+      evidence.profileId !== release.profile.id ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(evidence.date ?? '') ||
+      !Number.isSafeInteger(evidence.verifiedInstallations) ||
+      evidence.verifiedInstallations < 1 ||
+      !Number.isSafeInteger(evidence.verifiedSyncs) ||
+      evidence.verifiedSyncs < 1 ||
+      evidence.verifiedSyncs > evidence.verifiedInstallations
+    )
+      throw Error('Stable USB update requires exact archive hardware acceptance');
+  }
 }
 if (production) {
   const evidence = json('releases/0.1.0/acceptance.json');

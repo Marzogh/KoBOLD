@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -29,13 +30,14 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify(site, production=False):
+def verify(site, production=False, *, mode=()):
     subprocess.run(
         [
             'node',
             str(ROOT / 'tools/verify_site.mjs'),
             str(site),
             *(['--production'] if production else []),
+            *mode,
         ],
         check=True,
     )
@@ -184,10 +186,55 @@ def promote(source, output, evidence, key):
         raise
 
 
+def promote_update(source, output, evidence, key, tag):
+    """Promote the tested USB updater without rebuilding any device file."""
+    if output.exists() or key.resolve().is_relative_to(ROOT):
+        raise ValueError('Use a new output and an external signing key')
+    original = source / 'site'
+    manifest_path = Path('releases/0.1.0/manifest.json')
+    release = json.loads((original / manifest_path).read_bytes())
+    tested_tag = release.get('previewVersion', '')
+    verify(original, mode=('--update-preview', tested_tag))
+    evidence_bytes = evidence.read_bytes()
+    record = json.loads(evidence_bytes)
+    if record.get('testedTag') != tested_tag:
+        raise ValueError('Acceptance refers to a different prerelease')
+    if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', tag):
+        raise ValueError('Expected a stable release tag')
+
+    output.mkdir(parents=True)
+    try:
+        site = output / 'site'
+        shutil.copytree(original, site)
+        release.pop('previewVersion')
+        release['distributionVersion'] = tag
+        release['updateAcceptanceSha256'] = hashlib.sha256(evidence_bytes).hexdigest()
+        raw = (json.dumps(release, indent=2) + '\n').encode()
+        folder = site / manifest_path.parent
+        (site / manifest_path).write_bytes(raw)
+        (folder / 'manifest.signed.json').write_bytes(
+            signed(raw, key, ROOT / 'web/trust/release-keys.json')
+        )
+        (folder / 'update-acceptance.json').write_bytes(evidence_bytes)
+        index = site / 'index.html'
+        html = index.read_text()
+        index.write_text(
+            html.replace('USB update ' + tested_tag, 'USB update ' + tag).replace(
+                'Test the signed update on a supported existing KoBOLD installation.',
+                'Update a supported existing KoBOLD installation without signing in to Tailscale again.',
+            )
+        )
+        seal(output, f'KoBOLD-{tag[1:]}-update-site')
+        verify(site, mode=('--update-release', tag))
+    except BaseException:
+        shutil.rmtree(output)
+        raise
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='command', required=True)
-    for command in ('stage', 'promote'):
+    for command in ('stage', 'promote', 'promote-update'):
         c = sub.add_parser(command)
         c.add_argument('--output', type=Path, required=True)
         c.add_argument('--signing-key', type=Path, required=True)
@@ -197,8 +244,14 @@ if __name__ == '__main__':
         else:
             c.add_argument('--source', type=Path, required=True)
             c.add_argument('--acceptance', type=Path, required=True)
+        if command == 'promote-update':
+            c.add_argument('--release-tag', required=True)
     a = p.parse_args()
     if a.command == 'stage':
         stage(a.output.resolve(), a.vendor_cache, a.source_cache, a.signing_key)
-    else:
+    elif a.command == 'promote':
         promote(a.source.resolve(), a.output.resolve(), a.acceptance, a.signing_key)
+    else:
+        promote_update(
+            a.source.resolve(), a.output.resolve(), a.acceptance, a.signing_key, a.release_tag
+        )

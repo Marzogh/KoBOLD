@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "releaseTag": "v0.1.1",
+  "testedTag": "v0.1.1-rc.1",
+  "date": "2026-11-28",
+  "profileId": "libra-colour-390-4.46.23836",
+  "signingKeyId": "kobold-release-2026",
+  "archiveSha256": "ea1e14a2ddbb1211dc0fed77cd7a1ac9230a38b3597c8f912d40fdad2cefe166",
+  "exactArtifactHardwareTested": true,
+  "verifiedInstallations": 2,
+  "verifiedSyncs": 1
+}

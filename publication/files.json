@@ -69,6 +69,7 @@
     "docs/USER-GUIDE.md",
     "docs/WIZARD.md",
     "docs/releases/0.1.0-acceptance.json",
+    "docs/releases/0.1.1-update-acceptance.json",
     "package.json",
     "publication/files.json",
     "ruff.toml",

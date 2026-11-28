@@ -12,7 +12,13 @@ on:
         description: Optional signed USB update prerelease to serve alongside the installer
         required: false
       update_preview_sha256:
-        description: SHA256 of the USB update site ZIP
+        description: SHA256 of the USB update preview site ZIP
+        required: false
+      update_release_tag:
+        description: Optional accepted USB update release
+        required: false
+      update_release_sha256:
+        description: SHA256 of the accepted USB update site ZIP
         required: false
 permissions:
   contents: read
@@ -40,26 +46,35 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           UPDATE_TAG: ${{ inputs.update_preview_tag }}
           UPDATE_SHA256: ${{ inputs.update_preview_sha256 }}
+          STABLE_UPDATE_TAG: ${{ inputs.update_release_tag }}
+          STABLE_UPDATE_SHA256: ${{ inputs.update_release_sha256 }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           python3 tools/unpack_site.py cache/download/KoBOLD-0.1.0-site.zip cache/accepted-site "$SITE_SHA256"
-          if [[ -n "$UPDATE_TAG" && "$RELEASE_TAG" == v0.1.0 &&
+          if [[ ( -n "$UPDATE_TAG" || -n "$STABLE_UPDATE_TAG" ) && "$RELEASE_TAG" == v0.1.0 &&
                 "$SITE_SHA256" == 4fa3ca31460a3d6e94124af5c0c4d5effd43082fc82f79370ffa09ac1bb800bc ]]; then
             # This exact already-deployed archive predates the exact-package acceptance rule.
             node tools/verify_site.mjs cache/accepted-site
           else
             node tools/verify_site.mjs cache/accepted-site --production
           fi
+          add_update() {
+            local tag="$1" sha="$2" mode="$3" asset
+            [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+            asset="KoBOLD-${tag#v}-update-site.zip"
+            gh release download "$tag" --repo "$GH_REPO" --pattern "$asset" --dir cache/download
+            mkdir -p cache/accepted-site/updates
+            python3 tools/unpack_site.py "cache/download/$asset" "cache/accepted-site/updates/$tag" "$sha"
+            node tools/verify_site.mjs "cache/accepted-site/updates/$tag" "$mode" "$tag"
+          }
           if [[ -n "$UPDATE_TAG" || -n "$UPDATE_SHA256" ]]; then
             [[ "$UPDATE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+-rc[.][1-9][0-9]*$ ]]
-            [[ "$UPDATE_SHA256" =~ ^[a-f0-9]{64}$ ]]
-            asset="KoBOLD-${UPDATE_TAG#v}-update-site.zip"
-            gh release download "$UPDATE_TAG" --repo "$GH_REPO" --pattern "$asset" --dir cache/download
-            python3 tools/unpack_site.py "cache/download/$asset" cache/update-site "$UPDATE_SHA256"
-            node tools/verify_site.mjs cache/update-site --update-preview "$UPDATE_TAG"
-            mkdir -p cache/accepted-site/updates
-            mv cache/update-site "cache/accepted-site/updates/$UPDATE_TAG"
+            add_update "$UPDATE_TAG" "$UPDATE_SHA256" --update-preview
+          fi
+          if [[ -n "$STABLE_UPDATE_TAG" || -n "$STABLE_UPDATE_SHA256" ]]; then
+            [[ "$STABLE_UPDATE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+            add_update "$STABLE_UPDATE_TAG" "$STABLE_UPDATE_SHA256" --update-release
           fi
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:

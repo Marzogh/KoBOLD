@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://chipsncode.com/KoBOLD/"><strong>Open the installer</strong></a>
+  &nbsp; · &nbsp; <a href="https://chipsncode.com/KoBOLD/updates/v0.1.1/">USB update v0.1.1</a>
   &nbsp; · &nbsp; <a href="docs/USER-GUIDE.md">User guide</a>
   &nbsp; · &nbsp; <a href="https://github.com/Marzogh/KoBOLD/releases/latest">Download release</a>
 </p>

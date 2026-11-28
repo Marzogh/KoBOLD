@@ -107,3 +107,9 @@ serves the candidate at `updates/v0.1.1-rc.1/`.
 Record the signed update archive hash when testing. Stable USB update coverage
 requires an in-place hardware test of that exact archive, including sync after
 restart using the existing Tailscale registration.
+
+Promote the saved candidate with `tools/package_release.py promote-update` and a
+matching acceptance record. Verify the promoted site with
+`tools/verify_site.mjs SITE --update-release v0.1.1`. Upload the stable update ZIP
+and supply its tag and checksum to the Pages workflow. Promotion signs the stable
+site metadata and copies the tested `connection.tgz` byte for byte.

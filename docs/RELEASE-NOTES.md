@@ -1,3 +1,18 @@
+# KoBOLD 0.1.1
+
+KoBOLD 0.1.1 is an in-place USB update for compatible existing KoBOLD
+installations on Kobo Libra Colour firmware 4.46.23852. It keeps the existing
+Tailscale registration.
+
+The [USB update wizard](https://chipsncode.com/KoBOLD/updates/v0.1.1/) checks the
+installed build and backup before offering the update. This archive supports the
+signed predecessor tested in the release candidate. The original v0.1.0
+installation requires a separate update package. For a fresh installation, use
+the [v0.1.0 installer](https://chipsncode.com/KoBOLD/).
+
+The same archive was verified on two readers as v0.1.1-rc.1. Calibre-Web sync
+using the existing Tailscale registration was confirmed on one reader.
+
 # KoBOLD 0.1.0
 
 Install Tailscale on a supported Kobo and sync with a private Calibre-Web server
