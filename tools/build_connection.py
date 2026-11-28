@@ -6,16 +6,26 @@ import base64
 import copy
 import io
 import json
+import re
 import secrets
 import shutil
 import subprocess
 import tarfile
 from pathlib import Path
 from build import ROOT, archive, sha, helper, signed
+from package_release import seal
 
 
-def build_connection(previous, output, key, retry_site=None, managed_upgrade=False):
+def build_connection(
+    previous, output, key, retry_site=None, managed_upgrade=False, *, preview_version=None
+):
     """Bind a reversible update to the exact signed previous root inventory."""
+    if preview_version and (
+        not managed_upgrade
+        or retry_site
+        or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*', preview_version)
+    ):
+        raise ValueError('A public preview needs an RC version and a managed update')
     if output.exists():
         raise ValueError('Connection output exists')
     if key.resolve().is_relative_to(ROOT):
@@ -203,6 +213,8 @@ def build_connection(previous, output, key, retry_site=None, managed_upgrade=Fal
     new['jobProtocol'] = 2
     new['installationDescriptorSha256'] = sha(payload)
     new.pop('trial', None)
+    if preview_version:
+        new['previewVersion'] = preview_version
     new['manifestSha256'] = sha(payload_files['SHA256SUMS'])
     new['files'] = [
         {
@@ -227,7 +239,12 @@ def build_connection(previous, output, key, retry_site=None, managed_upgrade=Fal
     new['continuation'] = {
         'purpose': authorization['purpose'],
         'id': identifier,
-        'previous': old,
+        'previous': {
+            k: old[k]
+            for k in ('channel', 'version', 'profile', 'installationDescriptorSha256',
+                      'manifestSha256', 'files', 'jobProtocol')
+            if k in old
+        } if preview_version else old,
         'archive': {'url': 'connection.tgz', 'size': len(data), 'sha256': sha(data)},
         'authorizationSha256': sha(auth),
         'rootFiles': sorted('/' + n for n in files),
@@ -283,6 +300,23 @@ def build_connection(previous, output, key, retry_site=None, managed_upgrade=Fal
         )
         + '\n'
     )
+    if preview_version:
+        (release / 'acceptance.json').unlink(missing_ok=True)
+        index = site / 'index.html'
+        html = index.read_text()
+        html = html.replace('<title>KoBOLD · Kobo setup</title>',
+                            f'<title>KoBOLD · USB update {preview_version}</title>')
+        html = html.replace('Set up Kobo sync.', f'KoBOLD USB update {preview_version}')
+        html = html.replace(
+            'Use Tailscale to connect your Kobo to your Calibre-Web library.',
+            'Test the signed update on a supported existing KoBOLD installation.',
+        )
+        html = html.replace(
+            '<button id="get-started" class="primary">Get started</button>',
+            '<button id="get-started" class="primary">Choose Kobo</button>',
+        )
+        index.write_text(html)
+        seal(output, f'KoBOLD-{preview_version[1:]}-update-site')
     return new
 
 
@@ -293,6 +327,7 @@ if __name__ == '__main__':
     p.add_argument('--signing-key', type=Path, required=True)
     p.add_argument('--retry-site', type=Path)
     p.add_argument('--managed-upgrade', action='store_true')
+    p.add_argument('--preview-version')
     a = p.parse_args()
     m = build_connection(
         a.previous_site,
@@ -300,6 +335,7 @@ if __name__ == '__main__':
         a.signing_key,
         a.retry_site,
         managed_upgrade=a.managed_upgrade,
+        preview_version=a.preview_version,
     )
     print(
         json.dumps({'channel': m['channel'], 'archive': m['continuation']['archive']})

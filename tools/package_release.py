@@ -41,7 +41,7 @@ def verify(site, production=False):
     )
 
 
-def seal(output):
+def seal(output, name='KoBOLD-0.1.0-site'):
     """Inventory the final static bytes before archiving the deployable directory."""
     site = output / 'site'
     files = {}
@@ -65,7 +65,7 @@ def seal(output):
         + '\n'
     )
     verify(site)
-    archive = Path(shutil.make_archive(str(output / 'KoBOLD-0.1.0-site'), 'zip', site))
+    archive = Path(shutil.make_archive(str(output / name), 'zip', site))
     (output / 'SHA256SUMS').write_text(digest(archive) + '  ' + archive.name + '\n')
 
 

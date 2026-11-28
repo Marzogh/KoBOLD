@@ -93,3 +93,17 @@ Use `node tools/verify_site.mjs SITE --production` locally before release upload
 Keep an encrypted off-device backup of the signer and a recoverable copy of its
 passphrase in an owner-controlled secret manager. Losing the key prevents signing
 future updates trusted by installed readers.
+
+## USB update release candidates
+
+A USB update preview is an existing-installation continuation. Build it with
+`tools/build_connection.py --managed-upgrade --preview-version v0.1.1-rc.1`
+using authenticated predecessor release assets and the production signer. Verify
+the resulting site with `tools/verify_site.mjs SITE --update-preview v0.1.1-rc.1`.
+Upload the update site ZIP to the matching GitHub prerelease. Supply the accepted
+installer and the update tag and checksum to the Pages workflow. The workflow
+serves the candidate at `updates/v0.1.1-rc.1/`.
+
+Record the signed update archive hash when testing. Stable USB update coverage
+requires an in-place hardware test of that exact archive, including sync after
+restart using the existing Tailscale registration.

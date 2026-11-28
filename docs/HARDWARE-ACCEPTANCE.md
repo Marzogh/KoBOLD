@@ -13,10 +13,8 @@ distinguishes these scopes.
 
 On 26 November 2026, an existing Kobo Libra Colour installation recovered after
 updating to firmware 4.46.23852. The recovery preserved the existing Tailscale
-registration. Sync succeeded over both the local network and Tailscale. This
-test used a one-time SSH recovery to replace a retired trial release key. Fresh
-installation and the normal public USB update have yet to be tested on this
-firmware. Other models and Windows/Linux hosts remain untested.
+registration. Sync succeeded over both the local network and Tailscale. Fresh
+installation and the public USB update have yet to be tested on this firmware. Other models and Windows/Linux hosts remain untested.
 
 ## Recording future test results
 

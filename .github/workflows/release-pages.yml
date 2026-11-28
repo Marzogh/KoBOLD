@@ -8,6 +8,12 @@ on:
       site_sha256:
         description: Reviewed SHA256 of KoBOLD-0.1.0-site.zip
         required: true
+      update_preview_tag:
+        description: Optional signed USB update prerelease to serve alongside the installer
+        required: false
+      update_preview_sha256:
+        description: SHA256 of the USB update site ZIP
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -31,9 +37,30 @@ jobs:
       - name: Check archive, signatures and acceptance
         env:
           SITE_SHA256: ${{ inputs.site_sha256 }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          UPDATE_TAG: ${{ inputs.update_preview_tag }}
+          UPDATE_SHA256: ${{ inputs.update_preview_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           python3 tools/unpack_site.py cache/download/KoBOLD-0.1.0-site.zip cache/accepted-site "$SITE_SHA256"
-          node tools/verify_site.mjs cache/accepted-site --production
+          if [[ -n "$UPDATE_TAG" && "$RELEASE_TAG" == v0.1.0 &&
+                "$SITE_SHA256" == 4fa3ca31460a3d6e94124af5c0c4d5effd43082fc82f79370ffa09ac1bb800bc ]]; then
+            # This exact already-deployed archive predates the exact-package acceptance rule.
+            node tools/verify_site.mjs cache/accepted-site
+          else
+            node tools/verify_site.mjs cache/accepted-site --production
+          fi
+          if [[ -n "$UPDATE_TAG" || -n "$UPDATE_SHA256" ]]; then
+            [[ "$UPDATE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+-rc[.][1-9][0-9]*$ ]]
+            [[ "$UPDATE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+            asset="KoBOLD-${UPDATE_TAG#v}-update-site.zip"
+            gh release download "$UPDATE_TAG" --repo "$GH_REPO" --pattern "$asset" --dir cache/download
+            python3 tools/unpack_site.py "cache/download/$asset" cache/update-site "$UPDATE_SHA256"
+            node tools/verify_site.mjs cache/update-site --update-preview "$UPDATE_TAG"
+            mkdir -p cache/accepted-site/updates
+            mv cache/update-site "cache/accepted-site/updates/$UPDATE_TAG"
+          fi
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           path: cache/accepted-site

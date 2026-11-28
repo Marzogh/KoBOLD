@@ -19,13 +19,9 @@ function safe(name) {
 }
 const bytes = (name) => readFileSync(safe(name));
 const json = (name) => JSON.parse(bytes(name));
-function authenticated(folder, role) {
-  const keys = JSON.parse(
-    readFileSync(resolve(root, 'web/trust/' + role + '-keys.json')),
-  );
-  const e = json(folder + '/manifest.signed.json');
-  const publicKey = Buffer.from(keys[e.keyId] ?? '', 'base64');
-  const payload = Buffer.from(e.payload, 'base64');
+function signedValue(envelope, keys) {
+  const publicKey = Buffer.from(keys[envelope.keyId] ?? '', 'base64');
+  const payload = Buffer.from(envelope.payload, 'base64');
   if (
     publicKey.length !== 32 ||
     !verify(
@@ -36,19 +32,21 @@ function authenticated(folder, role) {
         type: 'spki',
         format: 'der',
       },
-      Buffer.from(e.signature, 'base64'),
+      Buffer.from(envelope.signature, 'base64'),
     )
   )
-    throw Error('Untrusted ' + role + ' manifest');
+    throw Error('Untrusted signed site data');
+  return payload;
+}
+function authenticated(folder, role) {
+  const trusted = readFileSync(resolve(root, 'web/trust/' + role + '-keys.json'));
+  const envelope = json(folder + '/manifest.signed.json');
+  const payload = signedValue(envelope, JSON.parse(trusted));
   if (!payload.equals(bytes(folder + '/manifest.json')))
     throw Error('Manifest bytes differ');
-  if (
-    !bytes('trust/' + role + '-keys.json').equals(
-      readFileSync(resolve(root, 'web/trust/' + role + '-keys.json')),
-    )
-  )
+  if (!bytes('trust/' + role + '-keys.json').equals(trusted))
     throw Error('Site trust differs from repository');
-  return { manifest: JSON.parse(payload), keyId: e.keyId };
+  return { manifest: JSON.parse(payload), keyId: envelope.keyId };
 }
 function checked(folder, item) {
   if (!/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid asset checksum');
@@ -77,10 +75,12 @@ function walk(dir) {
 }
 walk(site);
 const { manifest: release, keyId: releaseKey } = authenticated(
-  'releases/0.1.0', 'release',
+  'releases/0.1.0',
+  'release',
 );
 const { manifest: collection, keyId: collectionKey } = authenticated(
-  'collection', 'collection',
+  'collection',
+  'collection',
 );
 for (const item of [...release.files, ...Object.values(release.updates)])
   checked('releases/0.1.0', item);
@@ -94,6 +94,51 @@ if (
   release.preflight.collection.descriptorSha256 !== collection.descriptorSha256
 )
   throw Error('Collector binding failed');
+const previewArg = process.argv.indexOf('--update-preview');
+if (previewArg !== -1) {
+  const tag = process.argv[previewArg + 1];
+  const c = release.continuation;
+  const folder = 'releases/0.1.0';
+  if (
+    production ||
+    !/^v[0-9]+[.][0-9]+[.][0-9]+-rc[.][1-9][0-9]*$/.test(tag ?? '') ||
+    release.previewVersion !== tag ||
+    release.channel !== 'connection-trial' ||
+    release.namespace !== 'kobold' ||
+    c?.purpose !== 'upgrade-managed-install' ||
+    c.archive?.url !== 'connection.tgz' ||
+    !['tested', 'connection-trial'].includes(c.previous?.channel) ||
+    c.previous.continuation ||
+    c.ownerRecovery ||
+    c.retry ||
+    names.has(folder + '/acceptance.json')
+  )
+    throw Error('Invalid public USB update preview');
+  checked(folder, c.archive);
+  const authPath = folder + '/connection-authorization.json';
+  const envelope = json(authPath);
+  const a = JSON.parse(signedValue(envelope, json('trust/release-keys.json')));
+  const fields = [
+    'purpose',
+    'id',
+    'previousDescriptor',
+    'nextDescriptor',
+    'oldFiles',
+    'newFiles',
+    'bridgeFiles',
+  ];
+  if (
+    Object.keys(a).length !== fields.length ||
+    fields.some((key) => !Object.hasOwn(a, key)) ||
+    envelope.keyId !== releaseKey ||
+    hash(bytes(authPath)) !== c.authorizationSha256 ||
+    a.purpose !== c.purpose ||
+    a.id !== c.id ||
+    a.previousDescriptor !== c.previous.installationDescriptorSha256 ||
+    a.nextDescriptor !== release.installationDescriptorSha256
+  )
+    throw Error('Public USB update authorization does not match');
+}
 if (production) {
   const evidence = json('releases/0.1.0/acceptance.json');
   const releaseKeys = json('trust/release-keys.json');
