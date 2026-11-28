@@ -6,7 +6,7 @@ case "$base" in /mnt/onboard/.adds/kobold/releases/0.1.0|/tmp/kobold/release) ;;
 [ "$(uname -m)" = armv7l ]
 case "$(uname -r)" in 4.9.77*) ;; *) echo 'Unsupported kernel' >&2; exit 1;; esac
 version=$(cat /mnt/onboard/.kobo/version)
-[ "$(printf '%s' "$version" | cut -d, -f3)" = 4.46.23836 ]
+printf '%s' "$version" | cut -d, -f3 | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null
 printf '%s' "$version" | cut -d, -f1 | grep '^N428' >/dev/null
 printf '%s' "$version" | cut -d, -f6 | grep '390$' >/dev/null
 (cd "$base" && sha256sum -c SHA256SUMS >/dev/null)

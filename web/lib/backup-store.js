@@ -9,7 +9,7 @@ import {
   unchanged,
   separateLocations,
 } from './storage.js';
-import { safePath } from './core.js';
+import { safePath, sameReaderHardware } from './core.js';
 export const MAX_SKIP_ACK_AGE_MS = 2 * 60 * 60 * 1000;
 const SESSION = /^kobold-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function skipAcknowledgementFreshness(manifest, now = Date.now()) {
@@ -83,20 +83,27 @@ export async function backupSnapshot(session, manifest, root = null) {
 export async function openBackup(
   reader,
   session,
-  { root = null, verify = true, onProgress = () => {} } = {},
+  { root = null, verify = true, onProgress = () => {}, previousFirmware = false } = {},
 ) {
   if (await exists(session, 'INCOMPLETE.json'))
     throw Error('This backup is incomplete. Create a new backup before continuing.');
   const manifest = JSON.parse(await readText(session, 'manifest.json'));
   validateManifest(manifest);
   const identity = manifest.entries.find((e) => e.path === '.kobo/version');
-  if (
-    !identity ||
-    (await hashFile(await (await fileHandle(reader, '.kobo/version')).getFile())) !==
-      identity.sha256
-  )
-    throw Error('Backup belongs to a different reader or firmware version');
+  const current = await (await fileHandle(reader, '.kobo/version')).getFile();
+  if (!identity) throw Error('Backup reader record is missing');
   const snapshot = await backupSnapshot(session, manifest, root);
+  if ((await hashFile(current)) !== identity.sha256) {
+    if (!previousFirmware)
+      throw Error('Backup belongs to a different reader or firmware version');
+    const prior = await (await fileHandle(snapshot, '.kobo/version')).getFile();
+    if (
+      prior.size > 2048 ||
+      (await hashFile(prior)) !== identity.sha256 ||
+      !sameReaderHardware(await prior.text(), await current.text())
+    )
+      throw Error('Backup belongs to a different reader or firmware version');
+  }
   if (verify) await verifyBackup(snapshot, manifest, onProgress);
   return {
     directory: session,
@@ -108,7 +115,7 @@ export async function openBackup(
   };
 }
 /** Find matching manifests without reading the complete library contents. */
-export async function discoverBackups(reader, root) {
+export async function discoverBackups(reader, root, { previousFirmware = false } = {}) {
   await separateLocations(reader, root);
   const matches = [],
     issues = [];
@@ -128,7 +135,9 @@ export async function discoverBackups(reader, root) {
           continue;
         }
         if (!(await exists(handle, 'manifest.json'))) continue;
-        matches.push(await openBackup(reader, handle, { root, verify: false }));
+        matches.push(
+          await openBackup(reader, handle, { root, verify: false, previousFirmware }),
+        );
       } catch (error) {
         if (!error.message.includes('different reader'))
           issues.push({ name, message: error.message });

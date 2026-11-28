@@ -14,6 +14,7 @@ import {
   stageConnection,
   retryConnection,
   stageManagedUpgrade,
+  previousFirmwareInstallation,
 } from '../web/lib/connection.js';
 import { updateBackup } from '../web/lib/automatic-backup.js';
 async function setup(withLicense = false, previousChannel = 'attended-trial') {
@@ -540,4 +541,68 @@ test('managed updates accept signed healthy and disabled reader states', async (
     });
     assert.equal(f.reader.writes.at(-1), '.kobo/KoboRoot.tgz');
   }
+});
+
+test('a changed firmware recovers the pinned installation through the signed upgrade', async () => {
+  const f = await setup(false, 'tested');
+  const release = await signedFixture({
+    ...f.release,
+    continuation: { ...f.release.continuation, purpose: 'upgrade-managed-install' },
+  });
+  const oldVersion = await readText(f.reader, '.kobo/version');
+  await put(f.reader, '.kobo/version', oldVersion.replace('23836', '23852'));
+  const proof = await previousFirmwareInstallation(f.reader, f.backup, release);
+  assert.equal(proof?.previousVersion, oldVersion);
+  const newer = await backupReader(f.reader, f.backup);
+  const archive = 'privileged/.adds/kobold/system-backup.tar.gz';
+  await assert.rejects(readText(newer.directory, archive));
+  const current = await updateBackup(f.reader, f.backup, newer, undefined, {
+    systemBackupSource: proof.backup,
+  });
+  assert.equal(current.name, newer.name);
+  assert.equal(
+    await readText(current.directory, archive),
+    await readText(proof.backup.directory, archive),
+  );
+  const { prepareScanProtection, confirmScanRestart } = await import(
+    '../web/lib/scan-protection.js'
+  );
+  await prepareScanProtection(f.reader, current, release, {
+    previousVersion: oldVersion,
+  });
+  await confirmScanRestart(f.reader, current, true);
+  const backup = await updateBackup(f.reader, f.backup, current);
+  const nonce = await stageManagedUpgrade(f.reader, backup, release, true, {
+    previousVersion: oldVersion,
+    fetcher: async () => ({ ok: true, arrayBuffer: async () => f.data.buffer }),
+  });
+  const request = JSON.parse(
+    await readText(
+      f.reader,
+      '.adds/kobold-connect/' + release.continuation.id + '/request.json',
+    ),
+  );
+  assert.equal(request.id, nonce);
+  assert.equal(request.previousVersion, oldVersion);
+  assert.notEqual(request.identitySha256, f.pin.identity);
+
+  const report = await f.report({
+    ...f.r,
+    nonce,
+    sequence: 2,
+    previous: f.pin.digest,
+    identity: request.identitySha256,
+    release: release.installationDescriptorSha256,
+    previousRelease: f.pin.descriptor,
+    status: 'installed',
+  });
+  await put(
+    f.reader,
+    report.prefix + '/prior-installation.json',
+    JSON.stringify(f.s.envelope(f.r, f.s.pub)),
+  );
+  const verified = await readVerifiedReport(f.reader, backup, release);
+  assert.equal(verified.trust.publicKey, f.pin.publicKey);
+  assert.equal(verified.trust.installationId, f.pin.installationId);
+  assert.equal(verified.trust.identity, request.identitySha256);
 });

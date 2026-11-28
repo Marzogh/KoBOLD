@@ -58,12 +58,17 @@ export async function scanPreparation(reader, backup) {
     };
   return { state: saved.state === 'confirmed' ? 'ready' : 'restart' };
 }
-export async function prepareScanProtection(reader, backup, release) {
+export async function prepareScanProtection(
+  reader,
+  backup,
+  release,
+  { previousVersion } = {},
+) {
   await assertBackupChoice(reader, backup, { current: true });
   let proof = null;
   if (await exists(reader, '.adds/kobold/releases/0.1.0/SHA256SUMS')) {
     await requireSystemBackup(reader, backup);
-    proof = await managedInstallation(reader, backup, release);
+    proof = await managedInstallation(reader, backup, release, { previousVersion });
     const audit = await auditPayload(reader, proof.release);
     if (audit.unexpected.length)
       throw Error(

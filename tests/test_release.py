@@ -21,6 +21,8 @@ class ReleaseTests(unittest.TestCase):
         collector = {'archive': {'sha256': 'b' * 64}}
         record = {
             'schema': 1,
+            'exactArtifactHardwareTested': True,
+            'signingKeyId': 'fixture',
             'profileId': 'profile',
             'archiveSha256': 'a' * 64,
             'collectionSha256': 'b' * 64,
@@ -29,23 +31,33 @@ class ReleaseTests(unittest.TestCase):
             'hostOS': 'test host',
             'checks': {k: True for k in CHECKS},
         }
-        acceptance(record, release, collector)
+        acceptance(record, release, collector, 'fixture')
+        for exact in (False, None, 1, 'true'):
+            with self.subTest(exact=exact), self.assertRaises(ValueError):
+                acceptance(
+                    {**record, 'exactArtifactHardwareTested': exact},
+                    release,
+                    collector,
+                    'fixture',
+                )
         for key in (
             'archiveSha256',
             'collectionSha256',
+            'signingKeyId',
             'profileId',
             'date',
             'browser',
             'hostOS',
         ):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                acceptance({**record, key: ''}, release, collector)
+                acceptance({**record, key: ''}, release, collector, 'fixture')
         for key in CHECKS:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 acceptance(
                     {**record, 'checks': {**record['checks'], key: False}},
                     release,
                     collector,
+                    'fixture',
                 )
 
     def test_deployment_zip_rejects_wrong_hash_traversal_and_symlinks(self):
@@ -155,6 +167,8 @@ class ReleaseTests(unittest.TestCase):
                 )
             record = {
                 'schema': 1,
+                'exactArtifactHardwareTested': True,
+                'signingKeyId': 'fixture',
                 'profileId': 'fixture',
                 'archiveSha256': digest,
                 'collectionSha256': digest,
@@ -171,10 +185,55 @@ class ReleaseTests(unittest.TestCase):
             ):
                 packaging.seal(source)
                 output = root / 'accepted'
+                for changes in (
+                    {'exactArtifactHardwareTested': False},
+                    {'signingKeyId': 'private-trial'},
+                    {'archiveSha256': 'a' * 64},
+                ):
+                    with self.subTest(changes=changes), self.assertRaises(ValueError):
+                        evidence.write_text(json.dumps({**record, **changes}))
+                        packaging.promote(source, output, evidence, key)
+                    self.assertFalse(output.exists())
+                evidence.write_text(json.dumps(record))
                 packaging.promote(source, output, evidence, key)
-                self.assertEqual(
-                    (output / 'site/releases/0.1.0/bootstrap.tgz').read_bytes(), data
-                )
-                (output / 'site/releases/0.1.0/acceptance.json').write_text('{}')
+                for archive in ('releases/0.1.0/bootstrap.tgz', 'collection/collection.tgz'):
+                    self.assertEqual(
+                        (output / 'site' / archive).read_bytes(),
+                        (site / archive).read_bytes(),
+                    )
+                published = output / 'site/releases/0.1.0'
+                (published / 'acceptance.json').write_text('{}')
                 with self.assertRaises(subprocess.CalledProcessError):
                     packaging.verify(output / 'site', production=True)
+
+                # A valid signature and intact inventory cannot substitute for
+                # testing the exact archives with the production key.
+                accepted = json.loads((published / 'manifest.json').read_bytes())
+                for changes in (
+                    {'exactArtifactHardwareTested': False},
+                    {'signingKeyId': 'private-trial'},
+                ):
+                    evidence_bytes = json.dumps({**record, **changes}).encode()
+                    (published / 'acceptance.json').write_bytes(evidence_bytes)
+                    accepted['profile']['bootstrapEvidence']['recordSha256'] = (
+                        hashlib.sha256(evidence_bytes).hexdigest()
+                    )
+                    manifest = json.dumps(accepted).encode()
+                    (published / 'manifest.json').write_bytes(manifest)
+                    (published / 'manifest.signed.json').write_bytes(
+                        signed(manifest, key, trust / 'release-keys.json')
+                    )
+                    packaging.seal(output)
+                    result = subprocess.run(
+                        [
+                            'node',
+                            str(root / 'tools/verify_site.mjs'),
+                            str(output / 'site'),
+                            '--production',
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    with self.subTest(changes=changes):
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('Production acceptance is incomplete', result.stderr)

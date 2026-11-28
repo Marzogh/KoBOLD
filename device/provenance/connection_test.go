@@ -292,3 +292,69 @@ func TestManagedUpgradePreservesPrivateIdentityAndExportsPriorReceipt(t *testing
 		})
 	}
 }
+
+func TestFirmwareUpdatePreservesManagedIdentity(t *testing.T) {
+	for _, change := range []string{"same reader", "other reader", "changed backup", "unfinished job"} {
+		t.Run(change, func(t *testing.T) {
+			root, id, nonce, old, _ := connectionFixture(t, false, true)
+			versionPath := "/mnt/onboard/.kobo/version"
+			prior, err := read(root, versionPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current := strings.Replace(string(prior), "4.46.23836", "4.46.23852", 1)
+			if change == "other reader" {
+				current = strings.Replace(current, "N428-FAKE", "N428-OTHER", 1)
+			}
+			previous := string(prior)
+			if change == "changed backup" {
+				previous = strings.Replace(previous, "23836", "23837", 1)
+			}
+			put(t, root, versionPath, []byte(current))
+			stateFile := "/usr/local/kobold-state/tailscale/tailscaled.state"
+			put(t, root, stateFile, []byte("KEEP REGISTRATION"))
+			request, _ := json.Marshal(map[string]string{
+				"id": nonce, "identitySha256": digest([]byte(current)), "previousVersion": previous,
+			})
+			put(t, root, connectionHome(id)+"/request.json", request)
+			phase := "exported"
+			if change == "unfinished job" {
+				phase = "interrupted"
+			}
+			jobNonce := old.Receipt.Nonce
+			if err := saveJob(root, Job{
+				Nonce: jobNonce, Action: "enable", Identity: digest(prior), Phase: phase,
+				Request: []byte("id=" + jobNonce + "\naction=enable\nprofile=libra-colour-390-4.46.23836\nhostname=sample-kobo\ntag=tag:kobo-sync\n"),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			put(t, root, home+"/last-result.txt", []byte(jobNonce+"\n"))
+			put(t, root, home+"/reports/"+jobNonce+"/result.txt", []byte("complete\n"))
+			err = connect(root, id)
+			got := loadState(t, root)
+			if change != "same reader" {
+				if err == nil || got.Digest != old.Digest {
+					t.Fatal("different reader or modified old version was accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Receipt.Identity != digest([]byte(current)) || got.Receipt.InstallationID != old.Receipt.InstallationID ||
+				got.PrivateKey != old.PrivateKey || got.Receipt.Previous != old.Digest {
+				t.Fatal("firmware transition lost installation continuity")
+			}
+			if _, err := os.Stat(root + jobPath); !os.IsNotExist(err) {
+				t.Fatal("completed job was not retired")
+			}
+			if data, err := read(root, connectionBase(id)+"/retired-job.json"); err != nil || !strings.Contains(string(data), jobNonce) {
+				t.Fatal("completed journal was not preserved")
+			}
+			state, err := read(root, stateFile)
+			if err != nil || string(state) != "KEEP REGISTRATION" {
+				t.Fatal("Tailscale registration changed")
+			}
+		})
+	}
+}

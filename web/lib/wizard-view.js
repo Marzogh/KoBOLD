@@ -27,6 +27,16 @@ export function wizardView(s) {
       'Select your Kobo',
       'Connect your Kobo by USB. Select its USB drive, not a folder inside it.',
     );
+  if (!s.preview && !s.cycle && s.firmwareUntested && !s.firmwareAccepted)
+    return result(
+      'reader',
+      'accept-firmware',
+      'Continue anyway',
+      'Untested firmware',
+      'KoBOLD has not been tested on firmware ' +
+        s.reader.firmware +
+        '. Sync or automatic startup may fail. Keep a full backup if you continue.',
+    );
   if (!s.backupFolder)
     return result(
       'reader',
@@ -62,6 +72,23 @@ export function wizardView(s) {
       s.cycle.instructions.join(' '),
       { cycle: true },
     );
+  if (s.firmwareUpdate) {
+    if (s.scan !== 'ready')
+      return result(
+        'install',
+        'prepare-folders',
+        'Prepare library folders',
+        'Prepare for the KoBOLD update',
+        'Back up the Kobo and save the folder setting, then fully restart it.',
+      );
+    return result(
+      'install',
+      'update',
+      'Update KoBOLD',
+      'Restore KoBOLD after the firmware update',
+      'Update the existing installation and keep its Tailscale registration.',
+    );
+  }
   if (s.managedDetected && s.startupVerified && !s.incomplete) {
     return result(
       'complete',

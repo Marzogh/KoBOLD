@@ -231,8 +231,7 @@ func collect(root, id string) error {
 	if digest(version) != request.Identity {
 		return errors.New("wrong reader")
 	}
-	fields := strings.Split(strings.TrimSpace(string(version)), ",")
-	if len(fields) < 6 || !strings.HasPrefix(fields[0], "N428") || fields[2] != "4.46.23836" || !strings.HasSuffix(fields[5], "390") {
+	if _, err := readerFields(version); err != nil {
 		return errors.New("unsupported reader")
 	}
 	architecture, kernel, e := collectionPlatform()

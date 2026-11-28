@@ -48,7 +48,7 @@ function authenticated(folder, role) {
     )
   )
     throw Error('Site trust differs from repository');
-  return JSON.parse(payload);
+  return { manifest: JSON.parse(payload), keyId: e.keyId };
 }
 function checked(folder, item) {
   if (!/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid asset checksum');
@@ -76,8 +76,12 @@ function walk(dir) {
   }
 }
 walk(site);
-const release = authenticated('releases/0.1.0', 'release');
-const collection = authenticated('collection', 'collection');
+const { manifest: release, keyId: releaseKey } = authenticated(
+  'releases/0.1.0', 'release',
+);
+const { manifest: collection, keyId: collectionKey } = authenticated(
+  'collection', 'collection',
+);
 for (const item of [...release.files, ...Object.values(release.updates)])
   checked('releases/0.1.0', item);
 checked('collection', collection.archive);
@@ -92,11 +96,21 @@ if (
   throw Error('Collector binding failed');
 if (production) {
   const evidence = json('releases/0.1.0/acceptance.json');
+  const releaseKeys = json('trust/release-keys.json');
+  const collectionKeys = json('trust/collection-keys.json');
   if (
+    releaseKey !== collectionKey ||
+    releaseKeys[releaseKey] !== collectionKeys[collectionKey] ||
     release.channel !== 'tested' ||
     release.namespace !== 'kobold' ||
     release.profile.bootstrapAccepted !== true ||
     collection.hardwareAccepted !== true ||
+    evidence.schema !== 1 ||
+    evidence.exactArtifactHardwareTested !== true ||
+    evidence.signingKeyId !== releaseKey ||
+    !['date', 'browser', 'hostOS'].every(
+      (key) => typeof evidence[key] === 'string' && evidence[key].trim(),
+    ) ||
     evidence.profileId !== release.profile.id ||
     evidence.archiveSha256 !== release.updates['bootstrap.tgz'].sha256 ||
     evidence.collectionSha256 !== collection.archive.sha256 ||

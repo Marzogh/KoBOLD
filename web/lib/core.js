@@ -4,6 +4,7 @@ export const PROFILE = Object.freeze({
   deviceCode: '390',
   serialPrefix: 'N428',
   firmware: '4.46.23836',
+  testedFirmware: Object.freeze(['4.46.23836', '4.46.23852']),
   kernel: '4.9.77',
   arch: 'armv7l',
   clientTested: true,
@@ -17,16 +18,26 @@ export function identify(version) {
     throw Error('Cannot identify this reader from its version file');
   const code = parts[5].match(/(?:^|0)(\d{3})$/)?.[1];
   const matched =
-    code === PROFILE.deviceCode &&
-    parts[0].startsWith(PROFILE.serialPrefix) &&
-    parts[2] === PROFILE.firmware;
+    code === PROFILE.deviceCode && parts[0].startsWith(PROFILE.serialPrefix);
   return {
     model: code === '390' ? PROFILE.model : 'Unrecognised Kobo',
     deviceCode: code ?? 'unknown',
     firmware: parts[2],
     matched,
+    firmwareTested: matched && PROFILE.testedFirmware.includes(parts[2]),
     profile: matched ? PROFILE.id : null,
   };
+}
+// Compare the hardware fields without treating its firmware as permanent identity.
+export function sameReaderHardware(a, b) {
+  const first = identify(a),
+    second = identify(b);
+  return (
+    first.matched &&
+    second.matched &&
+    a.trim().split(',')[0] === b.trim().split(',')[0] &&
+    first.deviceCode === second.deviceCode
+  );
 }
 export function ipv4(value, tailnet = false) {
   const a = String(value).trim().split('.');

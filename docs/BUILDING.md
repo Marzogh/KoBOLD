@@ -72,10 +72,17 @@ acceptance template. Supply an external Ed25519 private key whose public key is 
 both checked-in trust lists. Encrypted PEM keys use `KOBOLD_SIGNING_PASSPHRASE` from
 a secret manager; never put the passphrase in source, commands or build logs.
 
-After the exact archive is tested, fill its acceptance record and use
-`package_release.py promote`. Promotion changes signed metadata and preserves the
-bootstrap, recovery and collector archives. Missing checks or archive mismatches
-are refused. It does not deploy or access a reader.
+Use the production signing key for staging and promotion. Test the staged site
+on a Kobo using its signed bootstrap and collector archives. Keep the staged
+output and fill its acceptance template after testing, including
+`exactArtifactHardwareTested: true`. Keep the signing key ID and archive hashes
+from the template.
+
+Run `package_release.py promote` against that same staged output. Promotion signs
+the acceptance metadata and copies the bootstrap, recovery and collector
+archives byte for byte. A rebuild or a different signing key requires a new
+hardware test. The Pages workflow checks the acceptance record and both tested
+archive hashes again before deployment.
 
 The manual `release-pages.yml` workflow downloads `KoBOLD-0.1.0-site.zip` from a
 GitHub release, validates its supplied SHA256, refuses unsafe ZIP entries, and

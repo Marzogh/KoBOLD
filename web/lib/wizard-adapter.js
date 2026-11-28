@@ -29,7 +29,11 @@ import {
 } from './backup-store.js';
 import { updateBackup } from './automatic-backup.js';
 import { collectionPackage, stageCollection, collectPreflight } from './collection.js';
-import { readVerifiedReport, stageManagedUpgrade } from './connection.js';
+import {
+  readVerifiedReport,
+  stageManagedUpgrade,
+  previousFirmwareInstallation,
+} from './connection.js';
 import { installationLayout } from './installation-layout.js';
 import { connectionInstallation } from './install-flow.js';
 import {
@@ -114,6 +118,7 @@ export function createWizardAdapter({
     collectPreflight,
     readVerifiedReport,
     stageManagedUpgrade,
+    previousFirmwareInstallation,
     connectionInstallation,
     scanPreparation,
     prepareScanProtection,
@@ -152,6 +157,8 @@ export function createWizardAdapter({
     endpointCorrect = false,
     connectionHealthy = false,
     signinOpened = false;
+  let firmwareAccepted = false,
+    firmwareUpdate = null;
   let scan = null,
     owned = false,
     unknown = false,
@@ -218,6 +225,9 @@ export function createWizardAdapter({
     const s = {
       version: 1,
       preview: preview === true,
+      firmwareUntested: !!identity?.matched && identity.firmwareTested === false,
+      firmwareAccepted,
+      firmwareUpdate: !!firmwareUpdate,
       layout,
       revision,
       guardRevision,
@@ -409,6 +419,8 @@ export function createWizardAdapter({
         policyConfirmed =
           false;
       layout = 'none';
+      firmwareAccepted = false;
+      firmwareUpdate = null;
       consents.clear();
       journal.start();
       record('reader-changed');
@@ -500,6 +512,7 @@ export function createWizardAdapter({
         'Choose the parent folder containing your backup generations, not one individual backup.',
       );
     root = handle;
+    firmwareUpdate = null;
     backup = null;
     backupVerified = systemVerified = false;
     if (operation) await onProgress('Looking for existing backup generations…');
@@ -521,11 +534,22 @@ export function createWizardAdapter({
       await loadReport(false).catch(() => {
         record('result-not-verified');
       });
+    if (
+      owned &&
+      !trust &&
+      !cycle &&
+      release?.continuation?.purpose === 'upgrade-managed-install'
+    ) {
+      firmwareUpdate = await d.previousFirmwareInstallation(reader, root, release);
+      if (firmwareUpdate && !backup) backup = firmwareUpdate.backup;
+    }
     if (!owned && !cycle && autoBackup) await refreshBackup();
   }
   async function refreshBackup() {
     await onProgress('Checking and updating the Kobo backup. Keep USB connected.');
-    backup = await d.updateBackup(reader, root, backup, onProgress);
+    backup = await d.updateBackup(reader, root, backup, onProgress, {
+      systemBackupSource: firmwareUpdate?.backup,
+    });
     backupVerified = true;
     record('backup-verified');
     message = 'Backup completed and verified.';
@@ -598,6 +622,8 @@ export function createWizardAdapter({
       return false;
     const s = snapshot(),
       main = s.view.action;
+    if (action === 'accept-firmware') return s.firmwareUntested && !firmwareAccepted;
+    if (s.firmwareUntested && !firmwareAccepted && mutations.has(action)) return false;
     if (action === main && action !== 'manage') return true;
     if (['select-reader', 'forget-session'].includes(action)) return true;
     if (action === 'select-backup') return !!reader;
@@ -793,9 +819,14 @@ export function createWizardAdapter({
             message =
               'Confirm your server settings and working policy before connection changes.';
           break;
+        case 'accept-firmware':
+          firmwareAccepted = true;
+          break;
         case 'prepare-folders':
           await refreshBackup();
-          scan = await d.prepareScanProtection(reader, backup, release);
+          scan = await d.prepareScanProtection(reader, backup, release, {
+            previousVersion: firmwareUpdate?.previousVersion,
+          });
           setCycle('folders', null, 'install', 'folders');
           break;
         case 'prepare-collection': {
@@ -846,6 +877,7 @@ export function createWizardAdapter({
           else if (current.kind === 'final') finalConfirmed = true;
           else {
             const result = await loadReport(current.kind === 'install');
+            if (current.kind === 'update') firmwareUpdate = null;
             if (current.requestId && result.report.id !== current.requestId)
               throw Error('The returned result belongs to another operation.');
           }
@@ -914,6 +946,7 @@ export function createWizardAdapter({
           {
             const nonce = await d.stageManagedUpgrade(reader, backup, release, true, {
               progress: onProgress,
+              previousVersion: firmwareUpdate?.previousVersion,
             });
             setCycle('update', nonce, 'install', 'update');
           }

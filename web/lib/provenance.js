@@ -1,3 +1,4 @@
+import { identify, sameReaderHardware } from './core.js';
 import { hostMetadata } from './host-metadata.js';
 import { hashBytes, hashFile } from './sha256.js';
 import {
@@ -14,12 +15,12 @@ const verified = new WeakMap(),
 const HOME = '.adds/kobold',
   TRUST = 'trust.json',
   PENDING = 'pending.json';
-async function records(reader, backup) {
+async function records(reader, backup, priorIdentity) {
   if (!backup?.root)
     throw Error('Select the parent backup folder to access installation records.');
-  const id = await hashFile(
-    await (await fileHandle(reader, '.kobo/version')).getFile(),
-  );
+  const id =
+    priorIdentity ??
+    (await hashFile(await (await fileHandle(reader, '.kobo/version')).getFile()));
   const parent = await backup.root.getDirectoryHandle('kobold-installations', {
     create: true,
   });
@@ -80,10 +81,20 @@ export function inheritedRelease(parent, value) {
   return value;
 }
 /** Preserve previous continuity records before authorising a descriptor change. */
-export async function beginTransition(reader, backup, release, nonce, fromDescriptor) {
+export async function beginTransition(
+  reader,
+  backup,
+  release,
+  nonce,
+  fromDescriptor,
+  proof,
+) {
   const { digest } = requireSignedRelease(release),
     store = await records(reader, backup),
-    trust = JSON.parse(await readText(store, TRUST));
+    source = proof?.previousVersion
+      ? await records(reader, backup, requireManagedProof(proof, reader).trust.identity)
+      : store,
+    trust = JSON.parse(await readText(source, TRUST));
   if (
     trust.descriptor !== fromDescriptor ||
     !(
@@ -93,15 +104,31 @@ export async function beginTransition(reader, backup, release, nonce, fromDescri
     )
   )
     throw Error('The verified inspected installation is required.');
-  const previous = JSON.parse(await readText(store, PENDING));
+  const previous = JSON.parse(await readText(source, PENDING));
   if (release.continuation?.purpose === 'upgrade-managed-install')
     for (const path of [TRUST, PENDING, 'receipts/' + trust.sequence + '.json'])
       await writeVerified(
         backup.root,
         'managed-upgrades/' + nonce + '/' + path,
-        await readText(store, path),
+        await readText(source, path),
         { exclusive: true },
       );
+  if (proof?.previousVersion) {
+    if (await exists(store, PENDING))
+      throw Error(
+        'A firmware update already has saved installation records. Read its result first.',
+      );
+    if (trust.digest !== proof.trust.digest)
+      throw Error('Saved installation changed during firmware preparation.');
+    if (await exists(store, TRUST)) {
+      if ((await readText(store, TRUST)) !== (await readText(source, TRUST)))
+        throw Error('Another installation is already recorded for this firmware.');
+    } else {
+      await writeVerified(store, TRUST, await readText(source, TRUST), {
+        exclusive: true,
+      });
+    }
+  }
   await writeVerified(
     store,
     PENDING,
@@ -111,7 +138,7 @@ export async function beginTransition(reader, backup, release, nonce, fromDescri
       previousNonce: previous.nonce,
       fromDescriptor,
       descriptor: release.installationDescriptorSha256,
-      identity: trust.identity,
+      identity: proof?.identity ?? trust.identity,
       release: digest,
     }),
   );
@@ -180,14 +207,13 @@ export async function beginInstallation(
   );
 }
 /** Select the saved challenge only when it belongs to the connected reader. */
-export async function requestedReportId(reader, backup) {
-  const store = await records(reader, backup),
+export async function requestedReportId(reader, backup, previousVersion) {
+  const identity = previousVersion
+    ? hashBytes(encoder.encode(previousVersion))
+    : await hashFile(await (await fileHandle(reader, '.kobo/version')).getFile());
+  const store = await records(reader, backup, identity),
     pending = JSON.parse(await readText(store, PENDING));
-  if (
-    !/^[a-f0-9]{32}$/.test(pending.nonce) ||
-    pending.identity !==
-      (await hashFile(await (await fileHandle(reader, '.kobo/version')).getFile()))
-  )
+  if (!/^[a-f0-9]{32}$/.test(pending.nonce) || pending.identity !== identity)
     throw Error('Saved request does not match this Kobo.');
   return pending.nonce;
 }
@@ -324,7 +350,7 @@ export async function verifyInstallationReport(reader, backup, release, report) 
     if (
       prior.publicKey !== pub ||
       prior.installationId !== pinned.installationId ||
-      prior.identity !== identity ||
+      prior.identity !== pinned.identity ||
       prior.release !== pending.fromDescriptor ||
       prior.profile !== r.profile ||
       prior.version !== r.version ||
@@ -463,9 +489,27 @@ export function requireManagedProof(proof, reader) {
 // Off-device pinned native receipt authorises only restoration of its own immutable files.
 // It is not a fresh native health/challenge attestation.
 /** Verify saved provenance and present payload files without adopting an unknown device. */
-export async function managedInstallation(reader, backup, release) {
+export async function managedInstallation(
+  reader,
+  backup,
+  release,
+  { previousVersion } = {},
+) {
   requireSignedRelease(release);
-  const store = await records(reader, backup),
+  const versionFile = await (await fileHandle(reader, '.kobo/version')).getFile();
+  const current = await versionFile.text();
+  let previousIdentity;
+  if (previousVersion) {
+    if (
+      release.continuation?.purpose !== 'upgrade-managed-install' ||
+      previousVersion.length > 2048 ||
+      !sameReaderHardware(current, previousVersion) ||
+      identify(current).firmware === identify(previousVersion).firmware
+    )
+      throw Error('The previous firmware record does not match this Kobo.');
+    previousIdentity = hashBytes(encoder.encode(previousVersion));
+  }
+  const store = await records(reader, backup, previousIdentity),
     pin = JSON.parse(await readText(store, TRUST));
   const candidates = [release];
   if (release.continuation?.previous)
@@ -477,8 +521,9 @@ export async function managedInstallation(reader, backup, release) {
   const identity = await hashFile(
     await (await fileHandle(reader, '.kobo/version')).getFile(),
   );
+  const pinnedIdentity = previousIdentity ?? identity;
   if (
-    identity !== pin.identity ||
+    pinnedIdentity !== pin.identity ||
     !Number.isSafeInteger(pin.sequence) ||
     pin.sequence < 1
   )
@@ -489,7 +534,7 @@ export async function managedInstallation(reader, backup, release) {
   );
   if (
     digest !== pin.digest ||
-    r.identity !== identity ||
+    r.identity !== pinnedIdentity ||
     r.release !== pin.descriptor ||
     r.installationId !== pin.installationId ||
     r.sequence !== pin.sequence ||
@@ -512,6 +557,7 @@ export async function managedInstallation(reader, backup, release) {
   const proof = {
     release: installed,
     identity,
+    previousVersion,
     missing,
     trust: Object.freeze({ ...pin }),
   };

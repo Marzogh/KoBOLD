@@ -242,6 +242,20 @@ func record(root, action, nonce string) error {
 // A namespace transaction commits its private receipt before publishing any
 // signature on USB. Failed activation must not leave a usable future receipt.
 func recordWithExport(root, action, nonce string, export bool) error {
+	return recordForVersion(root, action, nonce, export, nil)
+}
+
+var firmwareVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func readerFields(version []byte) ([]string, error) {
+	fields := strings.Split(strings.TrimSpace(string(version)), ",")
+	if len(fields) < 6 || !strings.HasPrefix(fields[0], "N428") || !firmwareVersion.MatchString(fields[2]) || !strings.HasSuffix(fields[5], "390") {
+		return nil, errors.New("unsupported reader")
+	}
+	return fields, nil
+}
+
+func recordForVersion(root, action, nonce string, export bool, prior []byte) error {
 	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(nonce) {
 		return errors.New("invalid nonce")
 	}
@@ -257,9 +271,16 @@ func recordWithExport(root, action, nonce string, export bool) error {
 	if e != nil {
 		return e
 	}
-	fields := strings.Split(strings.TrimSpace(string(version)), ",")
-	if len(fields) < 6 || !strings.HasPrefix(fields[0], "N428") || fields[2] != "4.46.23836" || !strings.HasSuffix(fields[5], "390") {
-		return errors.New("unsupported reader")
+	fields, e := readerFields(version)
+	if e != nil {
+		return e
+	}
+	if prior != nil {
+		previous, err := readerFields(prior)
+		if action != "verify" || err != nil || fields[0] != previous[0] || fields[2] == previous[2] {
+			return errors.New("firmware transition reader mismatch")
+		}
+		version = prior
 	}
 	if e = payloadScope(root, d.Files); e != nil {
 		return e
@@ -428,7 +449,7 @@ func main() {
 				target = connectionHome(os.Args[2]) + "/error.txt"
 			}
 
-            _ = atomic(root,target,[]byte(e.Error()))
+			_ = atomic(root, target, []byte(e.Error()))
 		}
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)

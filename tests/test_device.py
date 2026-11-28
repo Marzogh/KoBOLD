@@ -467,8 +467,8 @@ class ControllerTests(unittest.TestCase):
             self.assertTrue(self.rule.exists())
             self.assertFalse((self.home / 'system-backup.tar.gz').exists())
 
-    def test_wrong_firmware_blocks_install_actions_but_allows_disable(self):
-        self.version.write_text('N428-FAKE,kernel,9.0.0,x,y,000000000390')
+    def test_malformed_firmware_blocks_install_actions_but_allows_disable(self):
+        self.version.write_text('N428-FAKE,kernel,invalid,x,y,000000000390')
         self.request()
         self.assertNotEqual(self.run_job().returncode, 0)
         (self.home / 'state/autostart').touch()

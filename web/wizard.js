@@ -108,7 +108,7 @@ function render(s) {
   $('wizard-current').hidden = overview;
   $('browser-notice').hidden = s.fileAccess;
   $('device-label').textContent = s.reader
-    ? `${s.reader.model} · ${s.reader.firmware}`
+    ? `${s.reader.model} · ${s.reader.firmware}${s.firmwareUntested ? ' (untested)' : ''}`
     : 'No Kobo selected';
   $('preview-notice').hidden = !s.preview;
   $('availability').textContent = s.preview

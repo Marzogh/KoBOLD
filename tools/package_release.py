@@ -89,12 +89,17 @@ def stage(output, cache, source_cache, key):
             connect_trial=True,
         )
         prepare(site / 'releases/0.1.0/sources', source_cache)
+        signing_key_id = json.loads(
+            (site / 'releases/0.1.0/manifest.signed.json').read_text()
+        )['keyId']
         (output / 'ACCEPTANCE-TEMPLATE.json').write_text(
             json.dumps(
                 {
                     'schema': 1,
                     'profileId': release['profile']['id'],
                     'date': None,
+                    'exactArtifactHardwareTested': False,
+                    'signingKeyId': signing_key_id,
                     'archiveSha256': release['updates']['bootstrap.tgz']['sha256'],
                     'collectionSha256': collector['archive']['sha256'],
                     'browser': None,
@@ -111,10 +116,12 @@ def stage(output, cache, source_cache, key):
         raise
 
 
-def acceptance(record, release, collector):
+def acceptance(record, release, collector, signing_key_id):
     """Require operator evidence bound to both immutable on-reader archives."""
     if (
         record.get('schema') != 1
+        or record.get('exactArtifactHardwareTested') is not True
+        or record.get('signingKeyId') != signing_key_id
         or record.get('profileId') != release['profile']['id']
         or record.get('archiveSha256') != release['updates']['bootstrap.tgz']['sha256']
         or record.get('collectionSha256') != collector['archive']['sha256']
@@ -135,7 +142,10 @@ def promote(source, output, evidence, key):
     release = json.loads((source / 'site/releases/0.1.0/manifest.json').read_text())
     collector = json.loads((source / 'site/collection/manifest.json').read_text())
     record = json.loads(evidence.read_text())
-    acceptance(record, release, collector)
+    signing_key_id = json.loads(
+        (source / 'site/releases/0.1.0/manifest.signed.json').read_text()
+    )['keyId']
+    acceptance(record, release, collector, signing_key_id)
     if (
         release['channel'] != 'attended-trial'
         or release['trial']['purpose'] != 'install-and-connect'

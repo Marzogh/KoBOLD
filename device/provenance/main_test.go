@@ -159,7 +159,7 @@ func TestBadRequestsAndUnknownFirmware(t *testing.T) {
 			t.Fatal("invalid request")
 		}
 	}
-	put(t, root, "/mnt/onboard/.kobo/version", []byte("N428-FAKE,4.9.77,9.0.0,x,y,000000000390"))
+	put(t, root, "/mnt/onboard/.kobo/version", []byte("N428-FAKE,4.9.77,invalid,x,y,000000000390"))
 	if e := record(root, "inspect", strings.Repeat("a", 32)); e == nil {
 		t.Fatal("unknown firmware")
 	}

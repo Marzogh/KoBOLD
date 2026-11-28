@@ -65,7 +65,7 @@ printf '%s' "$hostname" | grep -E '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' >/dev/n
 printf '%s' "$tag" | grep -E '^tag:[a-z][a-z0-9-]{0,62}$' >/dev/null
 version=$(cat "$root/mnt/onboard/.kobo/version")
 if [ "$action" != disable ] && [ "$action" != uninstall ]; then
-    [ "$(printf '%s' "$version" | cut -d, -f3)" = 4.46.23836 ]
+    printf '%s' "$version" | cut -d, -f3 | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null
     printf '%s' "$version" | cut -d, -f1 | grep '^N428' >/dev/null
     printf '%s' "$version" | cut -d, -f6 | grep '390$' >/dev/null
 fi

@@ -854,3 +854,20 @@ test('fresh and update flows restore signed status after stale USB handle resele
     }
   }
 });
+
+test('untested firmware shows an explicit choice before continuing setup', () => {
+  const reader = { firmware: '4.46.99999' };
+  const state = { initialized: true, reader, supported: true, firmwareUntested: true };
+  assert.equal(wizardView(state).title, 'Untested firmware');
+  assert.equal(wizardView(state).label, 'Continue anyway');
+  assert.match(wizardView(state).instruction, /4\.46\.99999/);
+  assert.equal(
+    wizardView({ ...state, firmwareAccepted: true }).action,
+    'select-backup',
+  );
+  assert.equal(
+    wizardView({ ...state, firmwareUntested: false }).action,
+    'select-backup',
+  );
+  assert.equal(wizardView({ ...state, preview: true }).action, 'select-backup');
+});

@@ -178,10 +178,13 @@ func connect(root, id string) (err error) {
 	if e != nil {
 		return e
 	}
-	if len(b) > 1024 {
+	if len(b) > 4096 {
 		return errors.New("oversized connection request")
 	}
-	var request CollectionRequest
+	var request struct {
+		CollectionRequest
+		PreviousVersion string `json:"previousVersion,omitempty"`
+	}
 	if e = json.Unmarshal(b, &request); e != nil {
 		return e
 	}
@@ -235,6 +238,12 @@ func connect(root, id string) (err error) {
 	} else if !os.IsNotExist(e) {
 		return e
 	}
+	var previousJob []byte
+	if a.Purpose == "upgrade-managed-install" && request.PreviousVersion != "" {
+		if previousJob, e = firmwareUpgradeJob(root, request.PreviousVersion); e != nil {
+			return e
+		}
+	}
 	report := home + "/reports/" + request.ID
 	if j.Phase != "complete" {
 		d, hash, e := release(root)
@@ -245,7 +254,20 @@ func connect(root, id string) (err error) {
 		if hash != a.Previous || (!upgrade && d.Purpose != "inspect-only") || (upgrade && d.Purpose != "install" && d.Purpose != "connection-trial") {
 			return errors.New("connection requires the authorized inspect-only installation")
 		}
-		if e = record(root, "verify", request.ID); e != nil {
+		var previousVersion []byte
+		if request.PreviousVersion != "" {
+			if !upgrade || len(request.PreviousVersion) > 2048 {
+				return errors.New("firmware transition requires a managed update")
+			}
+			if root == "" {
+				architecture, kernel, err := collectionPlatform()
+				if err != nil || architecture != "armv7l" || !strings.HasPrefix(kernel, "4.9.77") {
+					return errors.New("unsupported architecture or kernel for firmware recovery")
+				}
+			}
+			previousVersion = []byte(request.PreviousVersion)
+		}
+		if e = recordForVersion(root, "verify", request.ID, false, previousVersion); e != nil {
 			return e
 		}
 		if _, e := os.Lstat(root + home + "/state/tailscaled.state"); !upgrade && !os.IsNotExist(e) {
@@ -363,6 +385,7 @@ func connect(root, id string) (err error) {
 				return err
 			}
 		}
+		state.Receipt.Identity = request.Identity
 		state.Receipt.PreviousRelease = a.Previous
 		state.Receipt.Release = a.Next
 		data, _ = json.Marshal(state)
@@ -392,7 +415,11 @@ func connect(root, id string) (err error) {
 		// Retire an interrupted transaction only after this reversible update
 		// commits. Keep its exact root-owned record for inspection/recovery.
 		if data, e := read(root, jobPath); e == nil {
-			if _, e = loadJob(root); e != nil {
+			if request.PreviousVersion != "" {
+				if string(data) != string(previousJob) {
+					return errors.New("device job changed during the firmware update")
+				}
+			} else if _, e = loadJob(root); e != nil {
 				return e
 			}
 			if e = atomic(root, base+"/retired-job.json", data); e != nil {
@@ -432,6 +459,36 @@ func connect(root, id string) (err error) {
 	}
 	return os.Rename(root+usb+"/request.json", root+report+"/connection-request.json")
 }
+
+// An exported job remains in active.json for replay protection. After a
+// firmware change its old fingerprint still has to match the recovered reader.
+func firmwareUpgradeJob(root, previousVersion string) ([]byte, error) {
+	data, err := read(root, jobPath)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	j, err := loadJournal(root)
+	if err != nil {
+		return nil, err
+	}
+	last, err := read(root, home+"/last-result.txt")
+	if err != nil {
+		return nil, err
+	}
+	result, err := read(root, home+"/reports/"+j.Nonce+"/result.txt")
+	if err != nil {
+		return nil, err
+	}
+	if j.Phase != "exported" || j.Identity != digest([]byte(previousVersion)) ||
+		strings.TrimSpace(string(last)) != j.Nonce || strings.TrimSpace(string(result)) != "complete" {
+		return nil, errors.New("previous device job is not a verified completed result")
+	}
+	return data, nil
+}
+
 func checkHealth(root, nonce string) error {
 	b, e := read(root, home+"/reports/"+nonce+"/status-private.json")
 	if e != nil {

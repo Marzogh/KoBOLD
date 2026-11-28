@@ -99,27 +99,16 @@ def build_connection(previous, output, key, retry_site=None, managed_upgrade=Fal
         for name, data in sorted(payload_files.items())
         if name != 'SHA256SUMS'
     ).encode()
-    if managed_upgrade:
-        if any(
-            payload_files[name] != (payload_dir / name).read_bytes()
-            for name in ['runtime.sh', 'probe.sh', 'SHA256SUMS']
+    # Change only the runtime, its compatibility check and their checksum list.
+    for name in ['runtime.sh', 'probe.sh', 'SHA256SUMS']:
+        path = 'mnt/onboard/.adds/kobold/releases/0.1.0/' + name
+        previous_bytes = (payload_dir / name).read_bytes()
+        if not managed_upgrade or any(
+            payload_files[item] != (payload_dir / item).read_bytes()
+            for item in ['runtime.sh', 'probe.sh', 'SHA256SUMS']
         ):
-            raise ValueError(
-                'This managed protocol update must preserve the USB payload exactly'
-            )
-    else:
-        for name in ['runtime.sh', 'probe.sh', 'SHA256SUMS']:
-            next_files['mnt/onboard/.adds/kobold/releases/0.1.0/' + name] = (
-                payload_files[name]
-            )
-        old_files.update(
-            {
-                'mnt/onboard/.adds/kobold/releases/0.1.0/' + name: (
-                    payload_dir / name
-                ).read_bytes()
-                for name in ['runtime.sh', 'probe.sh', 'SHA256SUMS']
-            }
-        )
+            next_files[path] = payload_files[name]
+            old_files[path] = previous_bytes
     next_files['usr/local/kobold-0.1.0/provenance'] = binary
     rule = old_files['etc/udev/rules.d/98-kobold-0.1.0.rules']
     next_files['usr/local/kobold-0.1.0/controller.sh'] = (
@@ -223,7 +212,13 @@ def build_connection(previous, output, key, retry_site=None, managed_upgrade=Fal
         }
         for f in old['files']
     ]
-    recovery_data = archive(next_files)
+    recovery_data = archive(
+        {
+            path: contents
+            for path, contents in next_files.items()
+            if not path.startswith('mnt/onboard/')
+        }
+    )
     new['updates']['recovery.tgz'] = {
         'url': 'recovery.tgz',
         'size': len(recovery_data),

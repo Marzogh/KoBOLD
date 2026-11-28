@@ -9,7 +9,11 @@ import {
   requestedReportId,
   managedInstallation,
 } from './provenance.js';
-import { assertBackupChoice, requireSystemBackup } from './backup-store.js';
+import {
+  assertBackupChoice,
+  discoverBackups,
+  requireSystemBackup,
+} from './backup-store.js';
 import { latestReport, asset, HOME } from './installer.js';
 import { readText, writeVerified, exists } from './storage.js';
 export function previousRelease(release) {
@@ -210,13 +214,34 @@ export async function retryConnection(
   return verified.id;
 }
 
+/** Find old USB and signed installation evidence for this same reader. */
+export async function previousFirmwareInstallation(reader, root, release) {
+  const previous = previousRelease(release);
+  if (release.continuation.purpose !== 'upgrade-managed-install') return null;
+  const { matches } = await discoverBackups(reader, root, { previousFirmware: true });
+  for (const backup of matches) {
+    const previousVersion = await readText(backup.snapshot, '.kobo/version');
+    try {
+      const proof = await managedInstallation(reader, backup, release, {
+        previousVersion,
+      });
+      if (proof.missing.length || proof.release !== previous) continue;
+      await requireSystemBackup(reader, backup);
+      return { backup, previousVersion };
+    } catch {
+      // The backup may predate installation or belong to a different signed package.
+    }
+  }
+  return null;
+}
+
 /** Back up continuity records and queue a scoped, signed existing-install update. */
 export async function stageManagedUpgrade(
   reader,
   backup,
   release,
   acknowledged,
-  { fetcher = fetch, progress = () => {} } = {},
+  { fetcher = fetch, progress = () => {}, previousVersion } = {},
 ) {
   const previous = previousRelease(release),
     c = release.continuation;
@@ -225,7 +250,7 @@ export async function stageManagedUpgrade(
   await assertBackupChoice(reader, backup, { current: true });
   await requireSystemBackup(reader, backup);
   await requireScanReady(reader, backup);
-  const proof = await managedInstallation(reader, backup, release);
+  const proof = await managedInstallation(reader, backup, release, { previousVersion });
   if (
     proof.release.installationDescriptorSha256 !==
       previous.installationDescriptorSha256 ||
@@ -245,7 +270,7 @@ export async function stageManagedUpgrade(
   progress('Saving the previous request and installation records…');
   // The ordinary matching incremental backup already contains the complete USB
   // evidence. Keep the off-device active transaction separately before rebinding.
-  const old = await requestedReportId(reader, backup);
+  const old = await requestedReportId(reader, backup, proof.previousVersion);
   await writeVerified(
     backup.root,
     'managed-upgrades/' + id + '/previous-request.json',
@@ -261,6 +286,7 @@ export async function stageManagedUpgrade(
     release,
     id,
     previous.installationDescriptorSha256,
+    proof,
   );
   await writeVerified(
     reader,
@@ -271,7 +297,7 @@ export async function stageManagedUpgrade(
   await writeVerified(
     reader,
     base + '/request.json',
-    JSON.stringify({ id, identitySha256: proof.identity }),
+    JSON.stringify({ id, identitySha256: proof.identity, previousVersion }),
     { exclusive: true },
   );
   progress('Writing and checking the signed update…');

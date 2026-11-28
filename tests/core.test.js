@@ -30,14 +30,14 @@ test('streaming SHA256 matches independent Node implementation at block boundari
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
   );
 });
-test('only exact model, serial prefix and firmware match', () => {
+test('matches exact hardware and separately labels tested firmware', () => {
   const v = 'N428-test,4.9.77,4.46.23836,x,y,00000000-0000-0000-0000-000000000390';
-  assert.equal(identify(v).matched, true);
-  for (const bad of [
-    v.replace('N428', 'P428'),
-    v.replace('390', '393'),
-    v.replace('23836', '99999'),
-  ])
+  assert.equal(identify(v).firmwareTested, true);
+  const updated = identify(v.replace('23836', '23852'));
+  assert.equal(updated.matched, true);
+  assert.equal(updated.firmwareTested, true);
+  assert.equal(identify(v.replace('23836', '99999')).firmwareTested, false);
+  for (const bad of [v.replace('N428', 'P428'), v.replace('390', '393')])
     assert.equal(identify(bad).matched, false);
   assert.throws(() => identify('garbage'));
 });

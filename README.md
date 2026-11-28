@@ -35,7 +35,7 @@ backend is required.
 
 ## Requirements
 
-- Kobo Libra Colour, device code 390, firmware 4.46.23836.
+- Kobo Libra Colour, device code 390, firmware 4.46.23836 and 4.46.23852.
 - A desktop Chromium browser that supports folder selection and writing through
   the File System Access API. Development testing used Arc on macOS.
   Firefox, Zen and Safari cannot perform installation or folder backups.
@@ -43,7 +43,7 @@ backend is required.
 - A Tailscale account and Calibre-Web server reachable through that tailnet.
 - An existing working Calibre-Web Kobo sync endpoint configured on the reader.
 
-Other models and firmware versions are unsupported. Windows and Linux host testing
+Other models are unsupported. On untested firmware for the Libra Colour, review the warning before choosing whether to continue. Windows and Linux host testing
 and survival across Kobo firmware updates have not been established. See
 [compatibility](docs/HARDWARE-ACCEPTANCE.md).
 
